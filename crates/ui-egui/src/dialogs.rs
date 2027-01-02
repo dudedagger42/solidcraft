@@ -13065,6 +13065,15 @@ fn section_angles(s: &Session, d: &Dialog) -> Result<[f64; 2], String> {
     Ok([ang(rx)?, ang(ry)?])
 }
 
+/// The construction plane `feature` where its part is shown, in an exploded view too, as the bodies a
+/// section cuts are.
+fn plane_as_shown(s: &Session, feature: u64) -> Option<cad_values::Plane> {
+    crate::open_meshing::session_world(s).construct.iter().find(|c| c.feature == feature).and_then(|c| match &c.geom {
+        solidcraft_engine::doc::construct::ConstructGeom::Plane(plane) => Some(*plane),
+        _ => None,
+    })
+}
+
 /// A support selected in Section Analysis.
 fn section_support(s: &Session, item: &Sel) -> Option<cad_values::Plane> {
     match item {
@@ -13075,7 +13084,9 @@ fn section_support(s: &Session, item: &Sel) -> Option<cad_values::Plane> {
         // Origin planes keep priority over a construction alias, while a
         // selected feature always resolves by id, even with a duplicate name.
         Sel::Plane { name, feature: None } if matches!(name.as_str(), "XY" | "XZ" | "YZ") => cad_values::Plane::named(name),
-        Sel::Plane { name, feature } => plane_of_pick(s, name, *feature)
+        Sel::Plane { name, feature } => feature
+            .and_then(|id| plane_as_shown(s, id))
+            .or_else(|| plane_of_pick(s, name, *feature))
             .or_else(|| if feature.is_none() && s.doc.find_feature(name).is_none() { s.origin_plane(name) } else { None }),
         _ => None,
     }

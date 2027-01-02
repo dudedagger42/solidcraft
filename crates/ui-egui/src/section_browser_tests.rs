@@ -1271,6 +1271,46 @@ fn section_view_cuts_at_the_plane_right_clicked_when_two_have_its_name() {
     assert_eq!(cuts_at(&mut h, &Target::Viewport), [40.0], "the menu in the view");
 }
 
+/// #46860: Section View from a plane's browser row cuts where its part is shown: moved, moved again, and
+/// pulled out by an exploded view, in the preview and after OK. Another part has a plane of the same name.
+#[test]
+fn section_view_cuts_at_a_moved_parts_plane_where_the_part_is_shown() {
+    let mut h = harness();
+    let mut made = Vec::new();
+    for (part, offset) in [("Lid", 40), ("Housing", 10)] {
+        h.app.run("component.activate", json!({"component": 0})).unwrap();
+        let occurrence = h.app.run("component.create", json!({"name": part, "grounded": false})).unwrap()["occurrence"].clone();
+        h.app.run("solid.box", json!({"length": 60, "width": 36, "height": 30})).unwrap();
+        let plane = h.app.run("construct.plane.offset", json!({"base": "XY", "offset": offset, "name": "Bore"})).unwrap();
+        made.push((plane["feature"].as_u64().unwrap(), occurrence));
+    }
+    h.app.run("component.activate", json!({"component": 0})).unwrap();
+    let (lid, (housing, occurrence)) = (made[0].0, made[1].clone());
+    let open = |h: &mut Harness, id: u64| {
+        let items = context_menu::items(&h.app, &Target::Plane { id });
+        let item = items.iter().find(|i| i.id == "ui.sectionView").expect("Section View").clone();
+        context_menu::run_item(&mut h.app, &item, pos2(0.0, 0.0));
+        h.frames(3);
+        crate::viewport::section_planes(&h.app).iter().map(|c| c.origin.z).collect::<Vec<f64>>()
+    };
+    for at in [15.0, 20.0] {
+        h.app.run("occurrence.move", json!({"occurrence": occurrence, "translate": [0, 0, 5], "capture": true})).unwrap();
+        h.frames(2);
+        assert_eq!(open(&mut h, housing), [at], "moved");
+        h.app.dialog = None;
+        h.frames(2);
+    }
+    h.app.run("explode.create", json!({"name": "Apart", "moves": [{"occurrence": occurrence, "translate": [0, 0, 50]}]})).unwrap();
+    h.app.run("explode.show", json!({"view": "Apart"})).unwrap();
+    h.frames(2);
+    assert_eq!(open(&mut h, lid), [40.0], "the other part, not pulled out");
+    h.app.dialog = None;
+    h.frames(2);
+    assert_eq!(open(&mut h, housing), [70.0], "pulled out");
+    ok(&mut h);
+    assert!((only_cut(&h).0.z - 70.0).abs() < 1e-9, "after OK: {:?}", only_cut(&h));
+}
+
 /// Section View cuts on the face right-clicked, even when the selection holds other faces before
 /// it (a curved one, or another planar one).
 #[test]
