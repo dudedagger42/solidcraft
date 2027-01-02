@@ -3827,6 +3827,45 @@ fn a_flange_put_where_a_hole_along_the_sheet_comes_out_is_not_drilled() {
     }
 }
 
+/// A bend set off 3 mm from the cut that parted a piece from the plate: the strip up to the bend is
+/// new and not drilled, and the piece keeps its 20 mm of the hole, which filled up.
+#[test]
+fn a_flange_set_off_in_a_cut_leaves_the_piece_it_parted_its_hole() {
+    let bent = |drilled: bool| {
+        let mut s = parted_plate(drilled, 20.0, 35.0);
+        run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[35, 30, 8]], "height": 11, "position": "outside", "offset": 3}));
+        exact_volume(&s)
+    };
+    let took = bent(false) - bent(true);
+    assert!((took - PI * 4.0 * 55.0).abs() < 1e-3, "took {took}");
+}
+
+/// A hole along a wall that overlaps its neighbours at both corners (see `overlapping_tray`) runs out
+/// through the overlaps, 90 mm of it. A flange or a hem on the wall's top edge, far from the hole,
+/// leaves it open there: the overlaps, 2.5 mm past the wall's outline at either end, were taken for
+/// metal the bend brought, and both mouths closed.
+#[test]
+fn a_bend_on_an_overlapping_wall_leaves_the_mouths_of_its_hole() {
+    for (command, bend) in [
+        ("", json!({})),
+        ("sheet.flange", json!({"type": "edge", "edges": [[105, 40, 40]], "height": 12})),
+        ("sheet.hem", json!({"edges": [[105, 40, 40]], "length": 8})),
+    ] {
+        let bent = |drilled: bool| {
+            let mut s = overlapping_tray();
+            if drilled {
+                run(&mut s, "solid.hole", json!({"position": [103.75, -5, 25], "direction": [0, 1, 0], "diameter": 1.5}));
+            }
+            if !command.is_empty() {
+                run(&mut s, command, bend.clone());
+            }
+            exact_volume(&s)
+        };
+        let took = bent(false) - bent(true);
+        assert!((took - PI * 0.5625 * 90.0).abs() < 1e-3, "{command}: took {took}");
+    }
+}
+
 /// A fold bends the metal an older hole runs in: the hole stays as it was, and the flat has all of it,
 /// also once a flange stands on the other end of the panel: outside, or inside where the hole lies
 /// wholly in what was folded up. So with a window of 20 on the fold's line, where no bend is in the

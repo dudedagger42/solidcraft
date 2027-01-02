@@ -7406,21 +7406,19 @@ impl SurfaceSheet {
                 .filter_map(|(line, setback)| cad_geom::panel_drill::bend_start(line, setback))
                 .map(|[a, b]| Seg2::Line { a, b })
                 .collect();
-            let (Some(back), Some(old)) = (dev.placements.get(i).copied().flatten().map(|at| at.inverse()), before.sheet.panels.get(i)) else {
-                continue;
-            };
-            if starts.is_empty() {
+            let Some(back) = dev.placements.get(i).copied().flatten().map(|at| at.inverse()) else { continue };
+            if starts.is_empty() || before.sheet.panels.len() <= i {
                 continue;
             }
-            // The panel's metal as the bends leave it. What it has past its old outline, up to a bend
+            // The panel's metal as the bends leave it. What it has past its old metal, up to a bend
             // set off from the edge, is new too.
             let on = |k: &Piece| matches!(k, Piece::Panel(p) | Piece::Tab(_, p) if *p == i);
             let mut own: Vec<Region2> = pieces.geometry.iter().filter(|(k, _)| on(k)).map(|(_, r)| back.region(r)).collect();
-            let was = std::slice::from_ref(&old.region);
-            if let Ok(added) = solidcraft_kernel::planar_regions_boolean(&own, was, solidcraft_kernel::BoolOp::Cut, 1e-7)
+            let was = before.metal_of(i);
+            if let Ok(added) = solidcraft_kernel::planar_regions_boolean(&own, &was, solidcraft_kernel::BoolOp::Cut, 1e-7)
                 && added.iter().map(Region2::area).sum::<f64>() > 1e-9
             {
-                self.end_bores_at(i, was, &added);
+                self.end_bores_at(i, &was, &added);
             }
             own.extend(self.loose.iter().filter(|l| l.panel == i).map(|l| l.region.clone()));
             let mut bores = Vec::with_capacity(self.bores.len());
