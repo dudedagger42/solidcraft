@@ -1232,6 +1232,45 @@ fn section_changes_are_undone_in_the_app() {
     assert!(h.app.session.is_dirty(), "Save keeps each section in the design");
 }
 
+/// #46860: Section View in the menu of a construction plane cuts at that plane, also when another
+/// component has a plane of the same name: in its browser row's menu, hidden or not, and in the view.
+#[test]
+fn section_view_cuts_at_the_plane_right_clicked_when_two_have_its_name() {
+    let mut h = harness();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 60, "corner": [60, 60, 0]})).unwrap();
+    let mut made = Vec::new();
+    for (part, offset) in [("A", 10), ("B", 40)] {
+        h.app.run("component.activate", json!({"component": "root"})).unwrap();
+        h.app.run("component.create", json!({"name": part})).unwrap();
+        let plane = h.app.run("construct.plane.offset", json!({"base": "XY", "offset": offset, "name": "Mid"})).unwrap();
+        made.push((plane["feature"].as_u64().unwrap(), f64::from(offset)));
+    }
+    h.app.run("component.activate", json!({"component": "root"})).unwrap();
+    h.frames(3);
+    let cuts_at = |h: &mut Harness, target: &Target| {
+        let items = context_menu::items(&h.app, target);
+        let item = items.iter().find(|i| i.id == "ui.sectionView").expect("Section View").clone();
+        context_menu::run_item(&mut h.app, &item, pos2(0.0, 0.0));
+        h.frames(2);
+        let preview: Vec<f64> = crate::viewport::section_planes(&h.app).iter().map(|c| c.origin.z).collect();
+        h.app.dialog = None;
+        h.frames(2);
+        preview
+    };
+    for hidden in [false, true] {
+        for &(id, at) in &made {
+            assert_eq!(cuts_at(&mut h, &Target::Plane { id }), [at], "the row's menu, hidden: {hidden}");
+        }
+        h.app.run("browser.visibility", json!({"items": [made[0].0.to_string()], "visible": hidden})).unwrap();
+    }
+    h.call("ui.view", json!({"view": "top"}));
+    h.app.cam = h.app.settled_cam();
+    h.frames(3);
+    menu_at(&mut h, [8.0, 8.0, 40.0]);
+    assert_eq!(h.app.menu.plane.as_deref(), Some("Mid"), "the upper plane is under the pointer");
+    assert_eq!(cuts_at(&mut h, &Target::Viewport), [40.0], "the menu in the view");
+}
+
 /// Section View cuts on the face right-clicked, even when the selection holds other faces before
 /// it (a curved one, or another planar one).
 #[test]
