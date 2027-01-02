@@ -1294,7 +1294,7 @@ pub(crate) fn boolean_past_holes(
 
 /// How far apart (mm) the planar booleans let a loop's segments end and still close it: the
 /// kernel's own reading of a loop, which moves nothing.
-pub(crate) const CLOSE: f64 = 1e-7;
+const CLOSE: f64 = 1e-7;
 
 /// `op` of `a` with `b` by the kernel's planar booleans, as the regions are: every edge of the
 /// result is a piece of an edge of `a` or `b`, however short, and no corner moves. The work is
