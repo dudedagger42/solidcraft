@@ -7049,15 +7049,20 @@ fn revolve_axis_as_saved(s: &Session, d: &Dialog, id: u64) -> Option<Value> {
 /// Edit Feature shows the design as it was at the feature (`shown`), while OK runs on all of it
 /// (`whole`). Where a move captured after a revolve has its component elsewhere there, the axis line
 /// or the world's X, Y or Z that the window sends goes along with the component, so the revolve
-/// turns about the line that was shown (#37646).
+/// turns about the line that was shown (#37646). An edit read where the parts stood at the feature
+/// (`at_feature`, #46008) has the line there already: it is not moved a second time.
 fn carry_revolve_axis(shown: &Session, whole: &Session, redefine: &mut Value) {
     use solidcraft_engine::doc::{apply_point, apply_vector, is_identity, mat_inverse, mat_mul};
     let Some(component) = redefine.get("feature").and_then(Value::as_u64).and_then(|id| whole.doc.feature(id)).map(|f| f.component) else { return };
     let (from, to) = (feature_frame(shown, component), feature_frame(whole, component));
+    let read_as_shown = redefine.get("at_feature").and_then(Value::as_bool) == Some(true);
     let Some(axis) = redefine.pointer_mut("/params/axis").filter(|_| from != to) else { return };
     if let Some((name, dir)) = axis.as_str().and_then(|name| Some((name.to_string(), world_axis_direction(name)?))) {
         // Shown in place, the world's axes are the component's own, saved by name.
         *axis = if is_identity(&from) { json!({"type": "world", "axis": name}) } else { json!({"origin": [0, 0, 0], "dir": pt(dir)}) };
+    }
+    if read_as_shown {
+        return;
     }
     let part = |key: &str| axis.get(key).and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(|[x, y, z]| Vec3::new(x, y, z));
     if let (Some(origin), Some(dir), Some(back)) = (part("origin"), part("dir"), mat_inverse(&from)) {
