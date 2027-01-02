@@ -923,9 +923,11 @@ fn rename_joint_faces_on(
                 Snap::FaceCenter { pick, .. } | Snap::CircleCenter { pick, .. } | Snap::Edge { pick, .. } => *pick,
                 _ => Vec3::ZERO,
             };
+            let z_on_b = o.snap.z_on_b();
             for name in o.snap.face_names_mut() {
                 rename(name, near);
             }
+            o.snap.keep_z_on_b(z_on_b);
         }
     };
     let mut asm = s.doc.assembly.clone();

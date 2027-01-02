@@ -199,6 +199,18 @@ fn between_faces_snap_schema_and_contract() {
         assert_eq!(serde_json::from_value::<EditJointParams>(edit_p).is_ok(), valid);
         assert_eq!(serde_json::from_value::<CreateConstraintParams>(center).is_ok(), valid);
     }
+    // `z_face` is 1 or 2, and only with `faces` (#46899).
+    for (z_face, valid) in [(json!(null), true), (json!(1), true), (json!(2), true), (json!(0), false), (json!(3), false), (json!("1"), false)] {
+        let origin = json!({"occurrence": "Slot:1", "faces": faces, "z_face": z_face});
+        let create = json!({"type": "rigid", "a": origin, "b": {"plane": "YZ"}});
+        assert_eq!(conforms(&named, &named, &origin), valid, "{origin}");
+        assert_eq!(conforms(&joint, &joint, &create), valid, "{create}");
+        assert_eq!(serde_json::from_value::<MakeJointOriginParams>(origin).is_ok(), valid);
+        assert_eq!(serde_json::from_value::<CreateJointParams>(create).is_ok(), valid);
+    }
+    let no_walls = json!({"occurrence": "Slot:1", "face": [1, 2, 3], "z_face": 1});
+    assert!(!conforms(&named, &named, &no_walls));
+    assert!(serde_json::from_value::<MakeJointOriginParams>(no_walls).is_err());
     // `snap` without `faces` is refused (except null, treated as omitted).
     let no_faces = json!({"occurrence": "Slot:1", "face": [1, 2, 3], "snap": {"point": [1, 2, 3]}});
     assert!(!conforms(&named, &named, &no_faces));

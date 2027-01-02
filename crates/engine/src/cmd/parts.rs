@@ -5357,11 +5357,13 @@ pub(super) fn follow_rebuilt_faces(s: &mut Session, old: &[(u64, &'static str)],
         if let Some(feature) = o.snap.secondary_axis_feature_mut() {
             *feature = sketches.get(feature).copied().unwrap_or(*feature);
         }
+        let z_on_b = o.snap.z_on_b();
         for face in o.snap.face_names_mut() {
             if let Some(name) = again.name(face) {
                 *face = name;
             }
         }
+        o.snap.keep_z_on_b(z_on_b);
     };
     let mut assembly = s.doc.assembly.clone();
     for j in &mut assembly.joints {

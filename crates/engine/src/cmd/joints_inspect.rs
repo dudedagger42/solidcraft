@@ -232,7 +232,7 @@ fn references(doc: &Document, snap: &Snap) -> Vec<Reference> {
                 out.push(Reference { role: ReferenceRole::Corner, to: Referent::Edge(edge_ref(doc, e)) });
             }
         }
-        Snap::BetweenFaces { a, b, snap } => {
+        Snap::BetweenFaces { a, b, snap, .. } => {
             face(ReferenceRole::Face, Some(&a.face));
             face(ReferenceRole::Face, Some(&b.face));
             if let Some(inner) = snap {

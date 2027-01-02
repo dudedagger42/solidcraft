@@ -89,15 +89,16 @@ impl AxisRef {
 }
 
 /// A between-faces pair in the order its frame is built from, whichever order the walls were
-/// picked in: by face name, then by pick. The second wall gives the frame's z.
-pub(super) fn walls_in_order<'p>(a: &'p FacePick, b: &'p FacePick) -> (&'p FacePick, &'p FacePick) {
+/// picked in: by face name, then by pick, and `turned` the other way round. The second wall gives
+/// the frame's z.
+pub(super) fn walls_in_order<'p>(a: &'p FacePick, b: &'p FacePick, turned: bool) -> (&'p FacePick, &'p FacePick) {
     let order = a
         .face
         .cmp(&b.face)
         .then_with(|| a.pick.x.total_cmp(&b.pick.x))
         .then_with(|| a.pick.y.total_cmp(&b.pick.y))
         .then_with(|| a.pick.z.total_cmp(&b.pick.z));
-    if order.is_gt() { (b, a) } else { (a, b) }
+    if order.is_gt() == turned { (a, b) } else { (b, a) }
 }
 
 /// One face of a between-faces pair: its persistent name and a pick in component coordinates
@@ -207,6 +208,10 @@ pub enum Snap {
         b: FacePick,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snap: Option<Box<Snap>>,
+        /// z is the normal of the wall whose name comes first, not second (#46899). Set where new
+        /// names turned the order of the two round, as on a copy, so that z stays on its wall.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        turned: bool,
     },
     /// An axis (the side's own origin axis "X"|"Y"|"Z", a construction axis, a placement's origin
     /// datum, or model edge/axis): z along the axis, x square to z (or `x` if given). Origin at
@@ -512,7 +517,7 @@ impl Snap {
         if let Snap::Edge { edge, face, corner, .. } = self {
             out.extend(edge.iter().chain(face.iter()).chain(corner.iter()));
         }
-        if let Snap::BetweenFaces { a, b, snap } = self {
+        if let Snap::BetweenFaces { a, b, snap, .. } = self {
             out.extend([&a.face, &b.face]);
             if let Some(inner) = snap {
                 out.extend(inner.face_names());
@@ -524,7 +529,24 @@ impl Snap {
         out
     }
 
-    /// [`Snap::face_names`], to rewrite them (a copied component's faces have new names).
+    /// Whether z of a between-faces snap is on its wall `b` (`None` for every other snap). Read it
+    /// before the walls get other names and give it to [`Snap::keep_z_on_b`] after, or a pair whose
+    /// names now sort the other way turns its part over.
+    pub fn z_on_b(&self) -> Option<bool> {
+        let Snap::BetweenFaces { a, b, turned, .. } = self else { return None };
+        Some(std::ptr::eq(walls_in_order(a, b, *turned).1, b))
+    }
+
+    /// Puts z of a between-faces snap on its wall `b`, or on `a`: what [`Snap::z_on_b`] said.
+    pub fn keep_z_on_b(&mut self, on_b: Option<bool>) {
+        if let (Some(on_b), Snap::BetweenFaces { a, b, turned, .. }) = (on_b, self) {
+            let (a, b) = (&*a, &*b);
+            *turned = std::ptr::eq(walls_in_order(a, b, false).1, b) != on_b;
+        }
+    }
+
+    /// [`Snap::face_names`], to rewrite them (a copied component's faces have new names). Round
+    /// it, keep z on its wall: [`Snap::z_on_b`].
     pub fn face_names_mut(&mut self) -> Vec<&mut String> {
         let mut out = Vec::new();
         match self {
@@ -539,7 +561,7 @@ impl Snap {
             }
             Snap::Point { slot_faces: Some(names), .. } => out.extend(names.iter_mut()),
             Snap::Edge { edge, face, corner, .. } => out.extend(edge.iter_mut().chain(face.iter_mut()).chain(corner.iter_mut())),
-            Snap::BetweenFaces { a, b, snap } => {
+            Snap::BetweenFaces { a, b, snap, .. } => {
                 out.extend([&mut a.face, &mut b.face]);
                 if let Some(inner) = snap {
                     out.extend(inner.face_names_mut());
@@ -665,7 +687,7 @@ impl Snap {
         match self {
             Snap::Point { slot_faces: Some(names), .. } => names.iter().collect(),
             Snap::FaceCenter { face, .. } | Snap::CircleCenter { face, .. } | Snap::Edge { face, .. } => face.iter().collect(),
-            Snap::BetweenFaces { a, b, snap } => {
+            Snap::BetweenFaces { a, b, snap, .. } => {
                 let mut out = vec![&a.face, &b.face];
                 out.extend(snap.iter().flat_map(|inner| inner.own_faces()));
                 out
@@ -2569,11 +2591,11 @@ fn resolve_snap(doc: &Document, st: &ModelState, o: &JointOrigin, side: &JointOr
             };
             frame_with_x_policy(origin, n, x_axis, strict(x)).ok_or_else(bad)
         }
-        Snap::BetweenFaces { a, b, snap } => {
+        Snap::BetweenFaces { a, b, snap, turned } => {
             let comp = component_of(doc, o.occurrence)?;
             // Use a stable wall as the normal source, including for faces parallel only within
             // tolerance. Reversing the pick order must leave the whole joint frame unchanged.
-            let (a, b) = walls_in_order(a, b);
+            let (a, b) = walls_in_order(a, b, *turned);
             let fa = face::between_face(doc, st, comp, a)?;
             let fb = face::between_face(doc, st, comp, b)?;
             if std::ptr::eq(fa.body, fb.body) && fa.face == fb.face {
@@ -5003,7 +5025,7 @@ fn snap_names(doc: &Document, snap: &Snap, out: &mut Vec<String>) {
                 }
             }
         }
-        Snap::BetweenFaces { a, b, snap } => {
+        Snap::BetweenFaces { a, b, snap, .. } => {
             out.push(face(&a.face));
             out.push(face(&b.face));
             if let Some(inner) = snap {
@@ -5857,7 +5879,7 @@ fn reads_placements(st: &ModelState, o: &JointOrigin) -> bool {
         match s {
             Snap::Plane { plane: on, pick: _, x } => plane(st, on) || turn(x),
             Snap::Axis { axis: along, pick: _, x } => axis(along) || turn(x),
-            Snap::BetweenFaces { a: _, b: _, snap: inner } => inner.as_deref().is_some_and(|inner| snap(st, inner)),
+            Snap::BetweenFaces { a: _, b: _, snap: inner, turned: _ } => inner.as_deref().is_some_and(|inner| snap(st, inner)),
             Snap::FaceCenter { pick: _, face: _, x, mesh_centre: _ }
             | Snap::CircleCenter { pick: _, face: _, end: _, past_chamfer: _, x }
             | Snap::SketchPoint { sketch: _, point: _, x } => turn(x),
@@ -8263,10 +8285,12 @@ mod tests {
                 a: FacePick { pick: Vec3::new(10.0, 0.0, 0.0), face: "F1:-x".into() },
                 b: FacePick { pick: Vec3::new(30.0, 0.0, 0.0), face: "F1:+x".into() },
                 snap: None,
+                turned: false,
             }
         );
         let reserialized = serde_json::to_value(&legacy).unwrap();
         assert!(reserialized.get("snap").is_none(), "omits snap when None: {reserialized}");
+        assert!(reserialized.get("turned").is_none(), "omits turned when false: {reserialized}");
         assert!(legacy.is_finite());
 
         // With an inner persistent snap, face_names/face_names_mut include both walls and the inner snap.
@@ -8280,6 +8304,7 @@ mod tests {
                 end: Some("F1:-x".into()),
                 x: None,
             })),
+            turned: false,
         };
         assert!(with_snap.is_finite());
         assert_eq!(with_snap.face_names(), vec!["F1:-x", "F1:+x", "F2:bore", "F1:-x"]);
@@ -8296,8 +8321,33 @@ mod tests {
             a: FacePick { pick: Vec3::ZERO, face: "F1:-x".into() },
             b: FacePick { pick: Vec3::X, face: "F1:+x".into() },
             snap: Some(Box::new(legacy)),
+            turned: false,
         };
         assert!(!nested.is_finite());
+    }
+
+    /// #46899: z stays on its wall when new names sort the other way, and a second time back.
+    #[test]
+    fn between_faces_keeps_z_on_its_wall_through_new_names() {
+        let pick = |x: f64, face: &str| FacePick { pick: Vec3::new(x, 0.0, 0.0), face: face.into() };
+        for swapped in [false, true] {
+            // As text, `F10` comes before `F9`: z is on F9's wall.
+            let (nine, ten) = (pick(10.0, "F9:+x"), pick(30.0, "F10:-x"));
+            let (a, b) = if swapped { (ten, nine) } else { (nine, ten) };
+            let mut snap = Snap::BetweenFaces { a, b, snap: None, turned: false };
+            assert_eq!(snap.z_on_b(), Some(swapped));
+            for (names, turned) in [(["F22:+x", "F23:-x"], true), (["F9:+x", "F10:-x"], false), (["F30:+x", "F29:-x"], false)] {
+                let on_b = snap.z_on_b();
+                for name in snap.face_names_mut() {
+                    *name = names[usize::from(name.ends_with("-x"))].into();
+                }
+                snap.keep_z_on_b(on_b);
+                assert_eq!(snap.z_on_b(), Some(swapped), "{names:?}");
+                let saved = serde_json::to_value(&snap).unwrap();
+                assert_eq!(saved.get("turned").is_some(), turned, "{saved}");
+                assert_eq!(serde_json::from_value::<Snap>(saved).unwrap(), snap);
+            }
+        }
     }
 
     // `loop_groups` against the grouping it replaced (#27953): the same groups in the same order, the

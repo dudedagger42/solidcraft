@@ -49,7 +49,7 @@ impl JsonSchema for JointOriginParam {
             "description": "A joint origin, as joint.create takes a side: a joint origin's name, or an object with occurrence and face, circle, edge or point (world coordinates, or a face's name), with path?, z?, x?, end?, past_chamfer?, on?, corner?, with `faces` (two world points on one occurrence, plus optional `snap` projected onto their midplane), or with a frame {origin, z, x?}.",
             "anyOf": [
                 {"type": "string", "minLength": 1},
-                {"type": "object", "allOf": [secondary_axis_origin_schema(), between_faces_origin_schema()], "properties": {"faces": faces, "snap": snap, "past_chamfer": {"type": "boolean", "default": false}}}
+                {"type": "object", "allOf": [secondary_axis_origin_schema(), between_faces_origin_schema()], "properties": {"faces": faces, "snap": snap, "z_face": z_face_schema(), "past_chamfer": {"type": "boolean", "default": false}}}
             ]
         })
     }
@@ -553,6 +553,9 @@ fn faces_from_fields<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Result<Opti
         if get("snap").is_some_and(|s| !s.is_null()) {
             return Err("`snap` is only valid with `faces`");
         }
+        if get("z_face").is_some_and(|z| !z.is_null()) {
+            return Err("`z_face` is only valid with `faces`");
+        }
         return Ok(None);
     };
     if ["face", "circle", "edge", "point", "frame", "plane", "axis", "sketch", "curve"].iter().any(|k| get(k).is_some()) {
@@ -561,8 +564,29 @@ fn faces_from_fields<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Result<Opti
     if get("x").is_some_and(|x| !x.is_null()) || get("z").is_some_and(|z| !z.is_null()) {
         return Err("a between-faces origin defines its own axes; do not give `x` or `z`");
     }
+    z_face_from_fields(&get)?;
     let [a, b] = faces.as_array().map(Vec::as_slice).ok_or(FACES_FORM)? else { return Err(FACES_FORM) };
     Ok(Some([params::vec3(a).ok_or(FACES_FORM)?, params::vec3(b).ok_or(FACES_FORM)?]))
+}
+
+/// Which of the two `faces` gives the origin's z, 1 or 2 (#46899). `None`: chosen by their names.
+pub(crate) fn z_face_param(v: &Value) -> Result<Option<u8>, &'static str> {
+    z_face_from_fields(&|k| v.get(k))
+}
+
+fn z_face_from_fields<'a>(get: &impl Fn(&str) -> Option<&'a Value>) -> Result<Option<u8>, &'static str> {
+    match get("z_face").filter(|z| !z.is_null()) {
+        None => Ok(None),
+        Some(z) => match z.as_u64() {
+            Some(1) => Ok(Some(1)),
+            Some(2) => Ok(Some(2)),
+            _ => Err("`z_face` must be 1 or 2: which of the two `faces` gives z"),
+        },
+    }
+}
+
+fn z_face_schema() -> Value {
+    json!({"description": "With `faces`: which of the two, 1 or 2, has the normal the origin's z is. Default: chosen by the faces' names, independent of their order.", "enum": [1, 2, null]})
 }
 
 /// A joint origin as `joint.create` reads a side: a joint origin's name, or an object that says
@@ -690,6 +714,7 @@ impl JsonSchema for JointOriginArg {
                         "circle": {"description": "The centre of a round end: a point [x, y, z] on its wall, rim or centre, or the round face's name. The usual form for a screw, pin or shaft in a hole: it follows the hole when the part changes.", "anyOf": [point, {"type": "string"}]},
                         "faces": {"description": "Two distinct parallel planar faces of one occurrence, a world point on each. Defines the midplane, independent of their order. Do not also give another reference, x or z.", "allOf": [faces]},
                         "snap": {"description": "With `faces`: an optional snap reference on the same occurrence whose resolved point is projected onto the midplane.", "allOf": [snap]},
+                        "z_face": z_face_schema(),
                         "edge": at("A point [x, y, z] on an edge of a planar face: the edge's middle. On a round edge it is a point on the rim, not the centre: use circle for a hole."),
                         "slot_faces": slot_faces_schema(),
                         "point": {"description": "A point [x, y, z], fixed in the part unless slot_faces names a slot opening (use circle for a hole). Or with sketch a sketch point id (e.g. \"c1.center\", \"p1\", \"origin\"), which follows the sketch.", "anyOf": [point, {"type": "string", "minLength": 1}]},
@@ -2826,6 +2851,11 @@ pub struct MakeJointOriginParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<BetweenFacesSnap>")]
     pub snap: Option<Value>,
+    /// With `faces`: which of the two, 1 or 2, has the normal the origin's z is. Default: chosen
+    /// by the faces' names, independent of their order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 2))]
+    pub z_face: Option<u8>,
     /// The centre of a round end: a point on its wall or rim, the end's centre, or the round
     /// face's name. The usual form for a hole, which it follows when the part changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2915,7 +2945,7 @@ pub struct MakeJointOriginParams {
 /// With `faces`, no other primary reference or custom axis applies; `snap` is only valid with `faces`.
 fn between_faces_origin_schema() -> Value {
     json!({"anyOf": [
-        {"not": {"required": ["faces"]}, "properties": {"snap": {"type": "null"}}},
+        {"not": {"required": ["faces"]}, "properties": {"snap": {"type": "null"}, "z_face": {"type": "null"}}},
         {
             "required": ["faces"],
             "not": {"anyOf": [
@@ -3152,6 +3182,7 @@ impl<'de> Deserialize<'de> for MakeJointOriginParams {
             face: raw("face"),
             faces: raw("faces"),
             snap: raw("snap"),
+            z_face: m.get("z_face").and_then(Value::as_u64).and_then(|z| u8::try_from(z).ok()),
             circle: raw("circle"),
             edge: raw("edge"),
             point: raw("point"),

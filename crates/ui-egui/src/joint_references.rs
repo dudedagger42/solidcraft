@@ -64,7 +64,7 @@ fn collect<'a>(snap: &'a Snap, n: &mut Names<'a>, depth: usize) {
             Some(edge) => n.edges.push(edge),
             None => n.faces.extend(face.as_deref()),
         },
-        Snap::BetweenFaces { a, b, snap } => {
+        Snap::BetweenFaces { a, b, snap, .. } => {
             n.faces.push(&a.face);
             n.faces.push(&b.face);
             // A snap nests itself only once (the point between the faces); a deeper one is hostile.

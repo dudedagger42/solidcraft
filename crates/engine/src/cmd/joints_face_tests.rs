@@ -2111,6 +2111,40 @@ fn midplane_origin_with_snap_is_order_independent_and_supports_face_and_sketch_s
     assert!(near(Vec3::new(nm[3][0], nm[3][1], nm[3][2]), Vec3::new(20.0, 7.0, 3.0)));
 }
 
+/// #46899: `z_face` says which of the two walls gives z, in either order of the picks, and an
+/// exported script says it where the names alone would not.
+#[test]
+fn a_between_faces_origins_z_can_be_put_on_either_wall() {
+    let mut s = slot();
+    let walls = [json!([10, 2, 2]), json!([30, 2, 2])];
+    let z_x = |s: &Session, name: &str| {
+        let o = &s.doc.assembly.origins.iter().find(|o| o.name == name).unwrap().origin;
+        s.doc.origin_world(&s.model.state(), o).unwrap()[2][0]
+    };
+    // The wall at x = 10 faces +x, the one at x = 30 faces -x.
+    for (name, order, z_face, want) in [("L", [0, 1], 1, 1.0), ("R", [0, 1], 2, -1.0), ("L2", [1, 0], 2, 1.0), ("R2", [1, 0], 1, -1.0)] {
+        let faces = order.map(|i: usize| walls[i].clone());
+        run(&mut s, "joint.origin", json!({"name": name, "occurrence": "Slot:1", "faces": faces, "z_face": z_face}));
+        assert!((z_x(&s, name) - want).abs() < 1e-9, "{name}");
+    }
+    let turned = |s: &Session| {
+        let marks = s.doc.assembly.origins.iter().map(|o| matches!(o.origin.snap, Snap::BetweenFaces { turned: true, .. }));
+        marks.collect::<Vec<_>>()
+    };
+    assert_eq!(turned(&s).iter().filter(|t| **t).count(), 2, "two of the four go against the names");
+    for bad in [json!(0), json!(3), json!("1")] {
+        let p = json!({"name": "No", "occurrence": "Slot:1", "faces": [[10, 2, 2], [30, 2, 2]], "z_face": bad});
+        assert!(s.execute("joint.origin", &p).is_err(), "{bad}");
+    }
+    let script = run(&mut s, "timeline.export_script", json!({}))["script"].clone();
+    let mut t = Session::default();
+    t.run_script(&script).unwrap();
+    assert_eq!(turned(&t), turned(&s));
+    for name in ["L", "R", "L2", "R2"] {
+        assert!((z_x(&t, name) - z_x(&s, name)).abs() < 1e-9, "{name}");
+    }
+}
+
 /// #22615: Invalid between-faces + snap combinations are cleanly refused, and a deleted boundary
 /// face reports a joint solve error instead of silently attaching elsewhere.
 #[test]

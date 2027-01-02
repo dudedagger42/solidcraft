@@ -438,7 +438,7 @@ fn joint_face_picks(snap: &mut crate::joints::Snap) -> Vec<(&mut String, Vec3)> 
         Snap::FaceCenter { pick, face, .. } | Snap::CircleCenter { pick, face, .. } | Snap::Edge { pick, face, .. } => {
             face.iter_mut().map(|name| (name, *pick)).collect()
         }
-        Snap::BetweenFaces { a, b, snap } => {
+        Snap::BetweenFaces { a, b, snap, .. } => {
             let mut picks = vec![(&mut a.face, a.pick), (&mut b.face, b.pick)];
             if let Some(inner) = snap {
                 picks.extend(joint_face_picks(inner));
@@ -494,6 +494,7 @@ impl Document {
             let origins = self.assembly.origins.iter_mut().map(|named| (None, named.name.as_str(), false, 1, &mut named.origin));
             for (joint, holder, constraint, side, origin) in joints.chain(origins) {
                 let Some(component) = self.occurrences.iter().find(|o| o.id == origin.part()).map(|o| o.component) else { continue };
+                let z_on_b = origin.snap.z_on_b();
                 for (name, pick) in joint_face_picks(&mut origin.snap) {
                     for old in before.bodies.iter().filter(|b| b.component == component && b.feature == feature) {
                         let Some(new) = after.bodies.iter().find(|b| b.definition_name() == old.definition_name()) else { continue };
@@ -523,6 +524,7 @@ impl Document {
                         }
                     }
                 }
+                origin.snap.keep_z_on_b(z_on_b);
             }
         }
         for face in &changed {

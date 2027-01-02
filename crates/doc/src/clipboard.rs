@@ -1278,9 +1278,11 @@ impl crate::Feature {
                         {
                             *sk = mapped;
                         }
+                        let z_on_b = origin.snap.z_on_b();
                         for n in origin.snap.face_names_mut() {
                             *n = remap_frozen_faces(n, ids, bodies, frozen_faces)?;
                         }
+                        origin.snap.keep_z_on_b(z_on_b);
                     }
                 }
             }

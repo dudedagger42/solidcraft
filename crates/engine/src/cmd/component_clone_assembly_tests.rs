@@ -685,6 +685,65 @@ fn an_edge_origin_is_copied_onto_the_copys_edges() {
     );
 }
 
+/// #46899: an arm held midway between its two uprights stands in the copy as in the original,
+/// whatever numbers its features have, and stays there when the same uprights are picked again.
+#[test]
+fn a_copied_part_held_between_two_walls_is_not_turned_over() {
+    use solidcraft_derive::json;
+    fn run(s: &mut crate::Session, cmd: &str, p: serde_json::Value) -> serde_json::Value {
+        s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"))
+    }
+    // The middles of the body's edges in the world, `up` mm lower, in hundredths of a millimetre.
+    fn stands(s: &mut crate::Session, body: &str, up: f64) -> Vec<[i64; 3]> {
+        let edges = run(s, "model.edges", json!({"body": body}));
+        let mut out: Vec<[i64; 3]> = edges["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| [0, 1, 2].map(|i| ((e["mid"][i].as_f64().unwrap() - if i == 2 { up } else { 0.0 }) * 100.0).round() as i64))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+    let mut turned = Vec::new();
+    for planes in 0..3 {
+        let mut s = crate::Session::default();
+        run(&mut s, "component.create", json!({"name": "Rig"}));
+        run(&mut s, "component.create", json!({"name": "Base", "parent": "Rig", "grounded": true}));
+        run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 12, "body_name": "BaseB"}));
+        run(&mut s, "component.activate", json!({"component": "Rig"}));
+        for i in 0..planes {
+            run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 90 + i}));
+        }
+        run(&mut s, "component.create", json!({"name": "Arm", "parent": "Rig"}));
+        run(&mut s, "solid.box", json!({"corner": [100, 0, 0], "length": 40, "width": 30, "height": 6, "body_name": "ArmB"}));
+        for x in [100, 130] {
+            run(&mut s, "solid.box", json!({"corner": [x, 0, 6], "length": 10, "width": 30, "height": 25, "operation": "join"}));
+        }
+        run(&mut s, "component.activate", json!({"component": 0}));
+        let sides = json!({"name": "H", "type": "rigid", "a": {"occurrence": "Base:1", "face": [20, 15, 12]},
+            "b": {"occurrence": "Arm:1", "faces": [[110, 15, 20], [130, 15, 20]]}});
+        run(&mut s, "joint.create", sides);
+        run(&mut s, "component.paste_new", json!({"component": "Rig", "translate": [0, 0, 150]}));
+        let was = stands(&mut s, "ArmB", 0.0);
+        assert_eq!(was.len(), 24);
+        assert_eq!(stands(&mut s, "ArmB (2)", 150.0), was, "{planes} planes before the arm");
+
+        let copy = s.doc.assembly.joints.last().unwrap().clone();
+        assert_ne!(copy.name, "H");
+        let Snap::BetweenFaces { a, b, turned: mark, .. } = &copy.b.snap else { panic!("{copy:?}") };
+        turned.push(*mark);
+        // The same two walls picked again where the copy shows them, in the other order.
+        let at = solidcraft_doc::joints::occurrence_world(&s.doc, copy.b.occurrence);
+        let [pa, pb] = [a, b].map(|wall| solidcraft_doc::apply_point(&at, wall.pick));
+        let again = json!({"occurrence": copy.b.occurrence, "faces": [[pb.x, pb.y, pb.z], [pa.x, pa.y, pa.z]]});
+        run(&mut s, "joint.edit", json!({"joint": copy.id, "b": again}));
+        assert_eq!(stands(&mut s, "ArmB (2)", 150.0), was, "{planes} planes, walls picked again");
+    }
+    // Only F9 and F10 change their order when they become F22 and F23.
+    assert_eq!(turned, [true, false, false]);
+}
+
 #[test]
 fn an_origin_on_a_construction_plane_or_axis_needs_the_copys_own() {
     use solidcraft_doc::PlaneRef;
