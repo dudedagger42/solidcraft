@@ -3086,7 +3086,11 @@ mod tests {
         assert_eq!(opened.format, format_string(FORMAT));
         let mut kept = plain.features.clone();
         // It names no body, so two later steps mark it too: `sheet-found-by-its-pick` and `box-pick-exact`.
-        kept.iter_mut().for_each(|f| (f.kernel_piece_order, f.least_face_piece_order, f.sheet_by_order, f.exact_box_pick) = (true, true, true, true));
+        // So does `sheet-bends-end-older-holes`.
+        for f in &mut kept {
+            (f.kernel_piece_order, f.least_face_piece_order, f.sheet_by_order, f.exact_box_pick) = (true, true, true, true);
+            f.drilled_by_older_holes = true;
+        }
         assert_eq!(opened.features, kept);
         // One that chooses its relief says so in the file, which is stamped 24 and keeps it.
         let mut own = Document::new("A");
