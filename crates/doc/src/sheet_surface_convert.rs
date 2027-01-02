@@ -7441,29 +7441,6 @@ impl SurfaceSheet {
         Ok((body, names))
     }
 
-    /// The metal of panel `i`, in its chart: its outline, what an overlap at a corner runs on past it,
-    /// and the pieces that cuts parted from it. A bore of the panel runs in all of it (#46487).
-    pub(crate) fn metal_of(&self, i: usize) -> Vec<Region2> {
-        let Some(panel) = self.sheet.panels.get(i) else { return Vec::new() };
-        let outline = std::slice::from_ref(&panel.region);
-        let past = || {
-            let dev = self.develop().ok()?;
-            let back = dev.placements.get(i).copied().flatten()?.inverse();
-            let pieces = crate::sheet_surface::pieces(&dev, &[], &[], &mut FlatWork::new()).ok()?;
-            let on = |k: &Piece| matches!(k, Piece::Panel(p) | Piece::Tab(_, p) if *p == i);
-            let own: Vec<Region2> = pieces.geometry.iter().filter(|(k, _)| on(k)).map(|(_, r)| back.region(r)).collect();
-            let more = solidcraft_kernel::planar_regions_boolean(&own, outline, solidcraft_kernel::BoolOp::Cut, 1e-7).ok()?;
-            // The outline as it is, where nothing runs past it.
-            if more.iter().map(Region2::area).sum::<f64>() <= 1e-6 {
-                return None;
-            }
-            solidcraft_kernel::planar_regions_boolean(&own, outline, solidcraft_kernel::BoolOp::Union, 1e-7).ok()
-        };
-        let mut metal = past().unwrap_or_else(|| outline.to_vec());
-        metal.extend(self.loose.iter().filter(|l| l.panel == i).map(|l| l.region.clone()));
-        metal
-    }
-
     /// Ends the bores of panel `i` where metal added to it starts, as what is put into a notch after a
     /// hole was drilled across it is whole (#46487). `before` is the panel's material without it and
     /// `added` what it adds, both in the panel's chart. False, and no bore changed, where no bores say
