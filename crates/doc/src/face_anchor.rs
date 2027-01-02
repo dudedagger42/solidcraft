@@ -2269,6 +2269,16 @@ pub fn feature_face_anchor_targets(feature: &crate::Feature) -> Vec<(String, u64
     anchors.into_iter().map(|anchor| (anchor.target.body.clone(), anchor.target.origin_feature)).collect()
 }
 
+/// Whether `plane` is made from one exactly attached face and nothing else of the model: that face, or
+/// planes offset from it or turned over.
+fn is_one_face(plane: &PlaneRef) -> bool {
+    match plane {
+        PlaneRef::Face { anchor, .. } => anchor.is_some(),
+        PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. } => is_one_face(base),
+        _ => false,
+    }
+}
+
 /// One placement of a part that is to place a copy of the part instead: what each thing of the part
 /// is in the copy.
 pub struct PlacementCopy<'a> {
@@ -2330,20 +2340,18 @@ impl PlacementCopy<'_> {
 }
 
 impl Feature {
-    /// Moves a sketch or construction geometry that lies on a placement onto the copy that replaces it:
-    /// the faces it is on and what it projects from there. What it takes from any other placement of
-    /// the part stays. Returns whether it took anything from it. Any other feature that does (a mirror
-    /// or a pattern of its body) is refused: its bodies could become the copy's.
+    /// Moves a sketch or a construction plane that lies on a placement onto the copy that replaces it: the
+    /// face it is on and what it projects from there. What it takes from any other placement of the part
+    /// stays. Returns whether it took anything from it. Refused where that is not surely all: a plane
+    /// that has more to it than one face (its edge or point would be read at the next placement), and
+    /// any other feature (the bodies of a mirror or a pattern could become the copy's).
     pub fn follow_placement_copy(&mut self, copy: &PlacementCopy<'_>) -> Result<bool> {
         use crate::walk::{GeoItemMut, Walk};
-        let only_sketches = || DocError::Invalid("only sketches and construction geometry can".into());
-        let goes_over = matches!(
-            self.kind,
-            FeatureKind::Sketch { .. }
-                | FeatureKind::ConstructionPlane { .. }
-                | FeatureKind::ConstructionAxis { .. }
-                | FeatureKind::ConstructionPoint { .. }
-        );
+        let only_planes = || DocError::Invalid("only a sketch or a plane made from one of its faces alone can".into());
+        let goes_over = match &self.kind {
+            FeatureKind::Sketch { plane, .. } | FeatureKind::ConstructionPlane { plane } => is_one_face(plane),
+            _ => false,
+        };
         let mut targets = Vec::new();
         self.kind.walk_geometry_mut(&mut |g| match g {
             GeoItemMut::Plane(p) => collect_plane_anchors_mut(p, 0, &mut targets),
@@ -2356,7 +2364,7 @@ impl Feature {
                 continue;
             }
             if !goes_over {
-                return Err(only_sketches());
+                return Err(only_planes());
             }
             copy.body(&anchor.target.body)?;
             anchor.remap_target(copy.features, copy.bodies)?;
@@ -2379,7 +2387,11 @@ impl Feature {
                         Err(e) => return Err(e),
                     }
                 }
-                // On the copy, its other projections would come from the next placement.
+                // On the copy, what else it takes from the part would come from the next placement.
+                let pierces = |c: &solidcraft_sketch::Constraint| matches!(&c.kind, solidcraft_sketch::ConstraintKind::Pierce { sketch, .. } if copy.features.contains_key(sketch));
+                if followed && (!sketch.wires.is_empty() || sketch.constraints.iter().any(pierces)) {
+                    return Err(DocError::Invalid("a sketch with 3D lines or a Pierce constraint on the part can't".into()));
+                }
                 if followed && sketch.links.iter().any(|link| copy.unplaced(link)) {
                     return Err(DocError::Invalid("one of its projections was made while the part was placed once and names no placement".into()));
                 }
@@ -2387,7 +2399,7 @@ impl Feature {
             FeatureKind::Pattern { placements, .. } | FeatureKind::Mirror { placements, .. } => {
                 for path in placements {
                     if copy.holds(path)? {
-                        return Err(only_sketches());
+                        return Err(only_planes());
                     }
                 }
             }

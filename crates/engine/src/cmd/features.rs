@@ -5827,7 +5827,7 @@ fn combine_placements(s: &Session) -> Vec<(u64, Vec<u64>, solidcraft_doc::Mat)> 
 }
 
 /// Before placement `was` of a part goes, its copy standing at `now`: every feature outside the part
-/// that lies on that placement and is a sketch or construction geometry goes over to the copy (#46438). Each copied feature then stands right behind its original,
+/// that lies on that placement and is a sketch or a plane made from one of its faces goes over to the copy (#46438). Each copied feature then stands right behind its original,
 /// up to the last of them, so each finds the copy as it found the part. `made`: the features the copy
 /// was given; `worked`: those that worked before. Refused, saying which, when one that worked can't go
 /// over: anything else made on the placement, and in an edit of a combine everything, as the features
@@ -5841,7 +5841,7 @@ fn follow_to_copy(
     maps: &solidcraft_doc::config::ConfigCloneMaps,
     worked: &std::collections::BTreeSet<u64>,
 ) -> Result<bool> {
-    let first = maps.components.keys().all(|part| s.doc.first_path(*part).first() == Some(&was));
+    let first = maps.components.keys().any(|part| s.doc.first_path(*part).first() == Some(&was));
     let copy = solidcraft_doc::PlacementCopy { was, now, features: &maps.features, components: &maps.components, bodies: &maps.bodies, first };
     let copies: std::collections::BTreeSet<u64> = maps.features.values().copied().collect();
     let mut followed = Vec::new();

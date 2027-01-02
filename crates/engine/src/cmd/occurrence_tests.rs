@@ -2334,11 +2334,11 @@ fn what_was_made_on_a_placement_stays_when_a_join_makes_it_independent() {
         for second in [false, true] {
             let mut s = Session::default();
             run(&mut s, "solid.box", json!({"length":40,"width":20,"height":5,"body_name":"Base"}));
-            let (_, first) = created(&mut s, "Post");
+            created(&mut s, "Post");
             run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
             run(&mut s, "component.activate", json!({"component":"root"}));
-            let copy = run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}))["occurrence"].as_u64().unwrap();
-            let (x, placed) = if second { (37.5, copy) } else { (2.5, first) };
+            run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+            let x = if second { 37.5 } else { 2.5 };
             let top = json!({"face":[x,10,35]});
             let plane = if made == "plane" {
                 run(&mut s, "construct.plane.offset", json!({"base":top,"offset":5,"name":"Above"}));
@@ -2519,6 +2519,20 @@ fn a_join_that_would_take_a_placement_from_under_a_mirror_is_refused() {
     assert_eq!(s.doc.occurrences.iter().filter(|o| o.id == first || o.id == second).count(), 2);
     run(&mut s, "solid.combine", json!({"target":"Base","tools":["Post (Post:2)"],"operation":"join","keep_tools":false}));
     stayed(stands(&s, "Post (2)"), mirrored);
+}
+
+/// #46438: a plane turned about an edge of the post names the face with its placement, and the edge without:
+/// the edge would be read at the other post. The join is refused.
+#[test]
+fn a_join_that_would_take_a_placement_from_under_a_plane_at_an_angle_is_refused() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":40,"height":5,"corner":[0,-20,0],"body_name":"Base"}));
+    created(&mut s, "Post");
+    run(&mut s, "solid.box", json!({"length":5,"width":20,"height":30,"corner":[0,0,5],"operation":"new","body_name":"Post"}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "construct.plane.at_angle", json!({"base":{"face":[2.5,10,35]},"axis":{"edge":[5,10,35]},"angle":"45 deg","name":"Slant"}));
+    run(&mut s, "occurrence.copy", json!({"component":"Post","translate":[35,0,0]}));
+    join_refused(&mut s, "Post", "`Slant` can't go over to its copy");
 }
 
 /// #46438: an edit of a join takes nothing along: given the post a pin stands on, it is refused and the
