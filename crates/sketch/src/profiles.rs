@@ -2567,7 +2567,7 @@ struct Listing {
 }
 
 impl Listing {
-    const NOW: Listing = Listing { area: shown_area, caps: HairlineCaps::LeftOut, beside_doubled: true };
+    const NOW: Listing = Listing { area: shown_area, caps: HairlineCaps::Listed, beside_doubled: true };
 }
 
 fn shown_area(p: &Profile) -> f64 {
