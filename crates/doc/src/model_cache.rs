@@ -2819,7 +2819,7 @@ impl Model {
             if let Some(s) = stepper.as_mut() {
                 s.flush_for_feature(f, &before);
             }
-            let eval_doc = stepper.as_ref().map_or(doc, super::CaptureStepper::doc);
+            let eval_doc = stepper.as_ref().map_or(doc, |s| s.doc_for(f, doc));
             let saved = unhex(r.get("fingerprint").unwrap_or(&Json::Null))?;
             // A fingerprint reads the state before its feature (where the bodies it takes lie).
             // After a state the file left out, the saved one is taken: `evaluate` works that state
@@ -3134,7 +3134,7 @@ impl Model {
                     if let Some(s) = cache_stepper.as_mut() {
                         s.flush_for_feature(f, &before);
                     }
-                    let eval_doc = cache_stepper.as_ref().map_or(doc, super::CaptureStepper::doc);
+                    let eval_doc = cache_stepper.as_ref().map_or(doc, |s| s.doc_for(f, doc));
                     // A pose-only feature's fingerprint leaves its pose out, so its saved result may be
                     // from another pose than `doc`'s: it is no result for `doc`'s key (#12139).
                     if !pose_only(f) {

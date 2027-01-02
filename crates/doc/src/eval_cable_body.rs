@@ -1,6 +1,6 @@
 //! A Cable feature's body ([`FeatureKind::CableBody`]): its saved route's outside diameter swept
-//! along the cable where the parts are placed now. A route that holds its cable's lengths lays
-//! the cable as the least-bending curve of those lengths through its anchors
+//! along the cable where the parts are placed now ([`laid_now`]). A route that holds its
+//! cable's lengths lays the cable as the least-bending curve of those lengths through its anchors
 //! ([`solidcraft_feature_route::shape`]), swept along tangent circular arcs fitted to it; a route
 //! without lays it along its anchors, straight between them and round at the corners it rounds
 //! ([`solidcraft_feature_route::laid_arcs`]); a Cable feature with a corner radius also rounds
@@ -88,6 +88,91 @@ pub(super) fn tool(doc: &Document, f: &Feature, route: u64, corner_radius: Optio
         }
     };
     Ok(crate::lineage::pipe_tool(body, Loop2::circle(Vec2::ZERO, radius).segs.len()))
+}
+
+/// The Cable features of `doc` whose bodies lie where the parts are placed now, also in a design
+/// with captured positions, whose other features are built where their step in the timeline has the
+/// parts (#46695). A cable that a later feature works with (a cut made with it) stays where its
+/// step has the parts, as that feature's other bodies do: laid elsewhere, it would change a cut
+/// that was captured with it. A Move of the whole body, or its removal, fits it wherever it lies.
+pub(super) fn laid_now(doc: &Document) -> std::collections::HashSet<u64> {
+    let timeline = || doc.features.iter().take(doc.marker.unwrap_or(usize::MAX)).filter(|f| !f.suppressed);
+    let mut cables: Vec<(usize, &Feature)> = timeline().enumerate().filter(|(_, f)| matches!(f.kind, FeatureKind::CableBody { .. })).collect();
+    let Some(&(first, _)) = cables.first() else { return std::collections::HashSet::new() };
+    for (at, f) in timeline().enumerate().skip(first + 1) {
+        if matches!(
+            f.kind,
+            FeatureKind::CableBody { .. } | FeatureKind::CapturePosition { .. } | FeatureKind::Remove { .. } | FeatureKind::Move { copy: false, .. }
+        ) {
+            continue;
+        }
+        let uses = Uses::of(f);
+        cables.retain(|(made, cable)| *made >= at || !uses.body_of(doc, f, cable));
+        if cables.is_empty() {
+            break;
+        }
+    }
+    cables.into_iter().map(|(_, f)| f.id).collect()
+}
+
+/// What a feature names of the bodies before it.
+struct Uses {
+    /// The features it is built from, by id.
+    features: Vec<u64>,
+    /// Every text in its definition and its picks: names of bodies, of faces and of edges.
+    texts: std::collections::BTreeSet<String>,
+    /// It works on every body of the components it reaches ([`ModelBody::in_default_scope`]), or
+    /// looks for one among them.
+    scope: Option<Scope>,
+}
+
+enum Scope {
+    All,
+    Component(u64),
+}
+
+impl Uses {
+    fn of(f: &Feature) -> Self {
+        let mut features = f.kind.referenced_features();
+        features.extend(f.feature_body_ids().iter().map(|id| id.0));
+        if let FeatureKind::Sketch { sketch, .. } = &f.kind {
+            features.extend(sketch.links.iter().filter_map(|link| match &link.source {
+                solidcraft_sketch::LinkSource::FeatureBodies { feature } => Some(*feature),
+                _ => None,
+            }));
+        }
+        let (operation, targets) = feature_op(f);
+        let scope = match f.participants.as_slice() {
+            [one] if one == "*" => Some(Scope::All),
+            _ if f.part_scope().is_some() => f.part_scope().map(Scope::Component),
+            [] if operation != Operation::NewBody && targets.is_empty() && f.all_target_features().is_empty() => Some(Scope::Component(f.component)),
+            _ if matches!(&f.kind, FeatureKind::Extrude { extent, .. } if extent.to_next) => Some(Scope::Component(f.component)),
+            _ => None,
+        };
+        let mut texts = std::collections::BTreeSet::new();
+        let definition = serde_json::to_value((&f.kind, &f.participants, &f.face_names, &f.edge_names, &f.edge_refs));
+        if let Ok(definition) = &definition {
+            let mut found = std::collections::BTreeSet::new();
+            json_strings(definition, &mut found);
+            texts.extend(found.into_iter().map(str::to_string));
+        }
+        Uses { features, texts, scope }
+    }
+
+    /// Whether it names the body of `cable`, a face or edge of it, or reaches it unnamed.
+    fn body_of(&self, doc: &Document, f: &Feature, cable: &Feature) -> bool {
+        let made = format!("F{}:", cable.id);
+        let component = |name: &str| doc.body_component(name, cable.id);
+        self.features.contains(&cable.id)
+            || cable.made_names().any(|name| !name.is_empty() && self.texts.contains(name))
+            || self.texts.iter().any(|text| text.contains(&made))
+            || match self.scope {
+                Some(Scope::All) => true,
+                Some(Scope::Component(reached)) => cable.made_names().next().map_or(cable.component, component) == reached,
+                None => false,
+            }
+            || f.kind.names_feature(cable.id, &cable.name)
+    }
 }
 
 /// The cable's body: a round section of `radius` swept along `segs`, starting square to the path

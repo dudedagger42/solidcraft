@@ -15335,7 +15335,7 @@ impl Model {
             if let Some(s) = stepper.as_mut() {
                 s.flush_for_feature(f, &before);
             }
-            let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
+            let eval_doc: &Document = stepper.as_ref().map_or(doc, |s| s.doc_for(f, doc));
             let step_vals = has_driven.then(|| evaluation_values_for_state(eval_doc, i, &before, &param_defs, &driven_meta).0);
             let vals = step_vals.as_ref().unwrap_or(&base_vals);
             prev_fp = chain_fingerprint(eval_doc, vals, f, prev_fp, i >= marker, &steps, Some(&before), &constructions, &components);
@@ -15449,7 +15449,7 @@ impl Model {
             if let Some(s) = stepper.as_mut() {
                 s.flush_for_feature(f, &state);
             }
-            let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
+            let eval_doc: &Document = stepper.as_ref().map_or(doc, |s| s.doc_for(f, doc));
             let step_vals = has_driven.then(|| evaluation_values_for_state(eval_doc, i, &state, &param_defs, &driven_meta).0);
             let vals = step_vals.as_ref().unwrap_or(&base_vals);
             prev = chain_fingerprint(eval_doc, vals, f, prev, i >= marker, &steps, Some(&state), &constructions, &components);
@@ -15958,7 +15958,7 @@ impl Model {
                     s.reach(&state);
                     s.flush_for_feature(f, &state);
                 }
-                let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
+                let eval_doc: &Document = stepper.as_ref().map_or(doc, |s| s.doc_for(f, doc));
                 let step_eval = if has_driven {
                     let pass = validation_digest(validation) ^ heal_digest(heal) ^ build;
                     Some(DrivenStep::at(&mut driven_step, eval_doc, i, &state, &param_defs, &driven_meta, pass))
@@ -17629,6 +17629,8 @@ pub(super) struct CaptureStepper {
     /// Joints held from a marker later in the timeline (`Joint::starts_at`): by marker, its index
     /// in the timeline and the joints it starts. They are left out of the solve until then.
     late: Vec<(u64, usize, Vec<u64>)>,
+    /// The Cable features laid where the parts are placed now, not where their step has them.
+    cables_now: std::collections::HashSet<u64>,
     /// The last evaluation's solves, followed while this one's are the same (`None`: every one is
     /// solved).
     follower: Option<step_solves::Follower>,
@@ -17873,6 +17875,7 @@ impl CaptureStepper {
                 joints_dirty: has_active_joints,
                 all_joints_resolved: !has_active_joints,
                 late,
+                cables_now: cable_body::laid_now(doc),
                 follower: None,
             }
         })
@@ -17909,6 +17912,12 @@ impl CaptureStepper {
 
     pub(super) fn doc(&self) -> &Document {
         &self.doc
+    }
+
+    /// The design feature `f` of `now` is evaluated on: with the placements its step in the
+    /// timeline has, but for a cable laid where the parts are placed now ([`cable_body::laid_now`]).
+    pub(super) fn doc_for<'a>(&'a self, f: &Feature, now: &'a Document) -> &'a Document {
+        if self.cables_now.contains(&f.id) { now } else { &self.doc }
     }
 
     pub(super) fn flush(&mut self, state: &ModelState) {
@@ -18580,7 +18589,7 @@ impl Model {
             if let Some(s) = stepper.as_mut() {
                 s.flush_for_feature(f, &before);
             }
-            let eval_doc: &Document = stepper.as_ref().map_or(doc, CaptureStepper::doc);
+            let eval_doc: &Document = stepper.as_ref().map_or(doc, |s| s.doc_for(f, doc));
             let step_vals = has_driven.then(|| evaluation_values_for_state(eval_doc, i, &before, &param_defs, &driven_meta).0);
             let vals = step_vals.as_ref().unwrap_or(&*base_vals);
             prev = chain_fingerprint(eval_doc, vals, f, prev, i >= marker, &self.import_digests, Some(&before), &constructions, &components);

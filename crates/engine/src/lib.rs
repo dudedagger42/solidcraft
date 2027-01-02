@@ -3935,9 +3935,9 @@ impl Session {
         // A design saved with a joint driven away from its captured value opens with its parts
         // there. Put back, they are where the timeline starts from: evaluated again, the model is
         // the design's, and its cache can be saved (#32931).
-        if session.sync_capture_position_state() {
+        if session.sync_captures_and_cables() {
             session.model.evaluate_shared(&session.doc);
-            session.sync_capture_position_state();
+            session.sync_captures_and_cables();
         }
         // Opening solves nothing, but where that replayed a captured move of a part its joints put
         // back, they do so now: later on, where the parts welded to it belong is no longer known.
@@ -5738,6 +5738,25 @@ impl Session {
         start_moved
     }
 
+    /// [`Session::sync_capture_position_state`], and where that moved parts in a design with a
+    /// Cable feature, the model once more: a cable is laid where the parts are now (#46695), and
+    /// it was laid before they moved.
+    fn sync_captures_and_cables(&mut self) -> bool {
+        let cables = self.doc.features.iter().any(|f| matches!(f.kind, solidcraft_doc::FeatureKind::CableBody { .. }) && !f.suppressed);
+        let before = (cables && self.doc.has_capture_position_timeline()).then(|| self.doc.clone());
+        let mut start_moved = self.sync_capture_position_state();
+        let moved = |before: &Document| {
+            let placed = |o: &solidcraft_doc::Occurrence| (o.id, o.transform);
+            !before.occurrences.iter().map(placed).eq(self.doc.occurrences.iter().map(placed))
+        };
+        if before.is_some_and(|before| moved(&before)) {
+            self.model.evaluate(&self.doc);
+            self.evaluations = self.evaluations.saturating_add(1);
+            start_moved |= self.sync_capture_position_state();
+        }
+        start_moved
+    }
+
     /// A removed occurrence can take its named origins with it. Their names may be reused.
     fn prune_joint_origin_state(&mut self) {
         if self.visibility.hidden_joint_origins.is_empty() && !self.selection.iter().any(|item| matches!(item, Sel::JointOrigin { .. })) {
@@ -5774,7 +5793,7 @@ impl Session {
         if evaluated {
             self.evaluations = self.evaluations.saturating_add(1);
         }
-        self.sync_capture_position_state();
+        self.sync_captures_and_cables();
         // Component Pattern features keep their count/spacing expressions; place their copies
         // after the model rebuild so a parameter change updates the placements (#12116).
         // Only a design with such a Pattern is touched, and only when the placements change: the
@@ -5910,11 +5929,11 @@ impl Session {
         }
         self.model.evaluate(&self.doc);
         self.evaluations = self.evaluations.saturating_add(1);
-        self.sync_capture_position_state();
+        self.sync_captures_and_cables();
         if patterns_components && self.reconcile_component_patterns_if_changed(keep) {
             self.model.evaluate(&self.doc);
             self.evaluations = self.evaluations.saturating_add(1);
-            self.sync_capture_position_state();
+            self.sync_captures_and_cables();
         }
     }
 
