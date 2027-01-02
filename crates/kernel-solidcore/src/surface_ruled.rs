@@ -742,7 +742,7 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
                 let (k, rank) = (0..list.len()).map(|k| (k, key(k))).max_by(|(_, a), (_, b)| closer(*a, *b))?;
                 let borders = list.get(k).is_some_and(|(i, _)| beside.iter().any(|(f, _)| f == i));
                 let passed_over = borders && own_wall(j, k) && !(0..list.len()).all(|k| own_wall(j, k));
-                Some((k, rank, own_wall(j, k) && !borders, passed_over))
+                Some((k, rank, own_wall(j, k) && (!borders || k < list.len()), passed_over))
             });
             let Some(first) = picks.next() else { continue };
             if walls {
