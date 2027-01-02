@@ -1372,7 +1372,7 @@ const PROFILES_LISTED_AS_NOW: &str = "extrude-to-sketch-point";
 
 /// The format 0.79.0 saved, the last release that listed the cap where a circle rises a hair over a
 /// line as a profile (#45523 took it out of the list and has no change of its own here).
-const LAST_WITH_HAIRLINE_CAPS: u32 = 109;
+const LAST_WITH_HAIRLINE_CAPS: u32 = 110;
 
 /// Give each profile that a feature of `d` picks by its number the number it has today, for a design
 /// just read from before the list was as it is now, or the feature takes another one:
