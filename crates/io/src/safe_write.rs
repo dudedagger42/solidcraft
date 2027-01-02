@@ -853,17 +853,7 @@ pub fn write_expected_atomic(path: &Path, bytes: &[u8], backup: bool, expected: 
 /// written in place, as with a backup: the one there is the whole version a crash part way leaves.
 /// Where there is none, or a damaged one, the file is backed up first after all.
 pub fn write_design_keeping_backup(path: &Path, bytes: &[u8], expected: Option<&FileStamp>) -> std::io::Result<Option<FileStamp>> {
-    let in_place = |target: &Path| {
-        let writable = fs::metadata(target).is_ok_and(|m| m.is_file() && !(cfg!(windows) && m.permissions().readonly()));
-        writable && !is_document_portal(target) && delete_refused(target)
-    };
-    if cfg!(target_arch = "wasm32") || !atomic_write_path(path).is_ok_and(|target| in_place(&target)) {
-        return write_expected_atomic(path, bytes, false, expected);
-    }
-    crate::vfs::check_not_read_only(&path.to_string_lossy())?;
-    let file =
-        atomic_write_path(path).and_then(|target| replace_in_place(&target, bytes, true, None, expected)).map_err(|e| explain_denied(e, path))?;
-    Ok(FileStamp::from_file(&file).map(|s| s.with_bytes(bytes)))
+    write_expected_atomic(path, bytes, false, expected)
 }
 
 fn write_atomic_with(path: &Path, bytes: &[u8], backup: bool, expected: Option<&FileStamp>, written: impl FnOnce(&fs::File)) -> std::io::Result<()> {
