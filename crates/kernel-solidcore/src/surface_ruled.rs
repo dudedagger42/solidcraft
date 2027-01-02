@@ -752,7 +752,7 @@ fn beside(body: &Body, at: &[Vec3], r: &Ruled, walls: bool) -> Result<Beside> {
                     _ => closer(second.1, first.1).is_gt(),
                 };
                 let (k, rank, _, passed_over) = picks.next().filter(better).unwrap_or(first);
-                found.push((j, k, rank, if passed_over { 0 } else { 1 + u8::from(own_wall(j, k)) }));
+                found.push((j, k, rank, if passed_over && j > n { 0 } else { 1 + u8::from(own_wall(j, k)) }));
             } else if let Some(slot) = chosen.get_mut(j) {
                 *slot = Some(first.0);
                 changed = true;
